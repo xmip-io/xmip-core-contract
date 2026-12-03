@@ -112,6 +112,14 @@ impl From<stream::Unread> for ContractError {
     }
 }
 
+/// A Stream read a piece at a time whose read `failed`: what every
+/// technology reading one says, in one sentence (`csv`, `json-schema` and
+/// `xml-schema`, each until 2026-12-03 saying it on its own).
+#[must_use]
+pub fn unread(failed: std::io::Error) -> ContractError {
+    ContractError::new(format!("the Stream cannot be read: {failed}"))
+}
+
 /// The Stream as text, for a contract to judge: content that could not be
 /// read is the contract's error, and content read that is not UTF-8 is the
 /// inner `Err`, for the contract to report as an issue or as not its own.
