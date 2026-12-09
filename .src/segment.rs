@@ -17,13 +17,13 @@ impl Segment {
         index
             .checked_sub(1)
             .and_then(|at| self.elements.get(at))
-            .map_or(&[], Vec::as_slice)
+            .map_or_default(Vec::as_slice)
     }
 
     /// The first component of element `index`, or empty.
     #[must_use]
     pub fn simple(&self, index: usize) -> &str {
-        self.element(index).first().map_or("", String::as_str)
+        self.element(index).first().map_or_default(String::as_str)
     }
 }
 

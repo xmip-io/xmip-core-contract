@@ -25,14 +25,16 @@ pub const DECLARATION: &Declaration = &Declaration {
                 name: "format",
                 kind: Kind::Text,
                 presence: Presence::Required,
-                meaning: "The contract technology the Stream is held to, by its name: xml-schema, json-schema, csv.",
+                meaning: "The contract technology the Stream is held to, by its name: \
+                          xml-schema, json-schema, csv.",
                 applies: Applies::Both,
             },
             Setting {
                 name: "contract",
                 kind: Kind::Text,
                 presence: Presence::Optional,
-                meaning: "The contract held to beside well-formedness: a schema's file, a message type.",
+                meaning: "The contract held to beside well-formedness: a schema's file, \
+                          a message type.",
                 applies: Applies::Both,
             },
         ],
