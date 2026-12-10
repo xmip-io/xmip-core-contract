@@ -24,10 +24,14 @@
 //! reason in `last_error`, and a panic is caught and answered as `PANIC`,
 //! never unwound into the host.
 
-#![allow(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "the entry point and the contract table the header declares read the host's pointers"
+)]
 
 use crate::{Contract, ContractFactory};
 use core::ffi::c_void;
+use std::borrow::Cow;
 use stream::Stream;
 use xcore::StreamId;
 use xmip_core_abi::XMIP_ABI_VERSION;
@@ -61,9 +65,13 @@ pub struct Identity {
 struct State<F> {
     factory: F,
     table: ContractVtable,
-    diagnostics: Vec<Diagnostic>,
+    /// The last call's diagnostics, which view `texts`: both are cleared
+    /// together, the views first.
+    diagnostics: Vec<Diagnostic<'static>>,
     texts: Vec<(String, String)>,
-    error: String,
+    /// The last refusal's reason: a fixed word borrowed, a contract's own
+    /// message kept.
+    error: Cow<'static, str>,
 }
 
 /// One contract the factory loaded, as the host holds it, with the
@@ -86,7 +94,7 @@ pub unsafe fn create<F: ContractFactory + 'static>(
     factory: F,
     identity: Identity,
 ) -> i32 {
-    let (host, out) = (host.cast::<Host>(), out.cast::<Module>());
+    let (host, out) = (host.cast::<Host<'_>>(), out.cast::<Module<'static>>());
     if host.is_null() || out.is_null() {
         return status::INVALID;
     }
@@ -99,18 +107,20 @@ pub unsafe fn create<F: ContractFactory + 'static>(
         table: table::<F>(),
         diagnostics: Vec::new(),
         texts: Vec::new(),
-        error: String::new(),
+        error: Cow::Borrowed(""),
     }));
     let (major, minor, patch) = identity.version;
-    // SAFETY: out is non-null and the caller vouches for it; state was just
-    // made, and the table lives in it until `destroy`.
+    // SAFETY: state was just made by Box::into_raw, valid and aligned; only
+    // the table's place is taken, and the table lives in it until `destroy`.
+    let vtable = unsafe { &raw const (*state).table };
+    // SAFETY: out is non-null and the caller vouches for it for the call.
     unsafe {
         *out = Module {
             descriptor: WireDescriptor {
                 abi_version: XMIP_ABI_VERSION,
-                provider: Str::from_static(identity.provider),
-                module: Str::from_static("contract"),
-                standard: Str::from_static(identity.standard),
+                provider: Str::new(identity.provider),
+                module: Str::new("contract"),
+                standard: Str::new(identity.standard),
                 trait_major: TRAIT_MAJOR,
                 trait_minor: TRAIT_MINOR,
                 module_major: major,
@@ -118,7 +128,7 @@ pub unsafe fn create<F: ContractFactory + 'static>(
                 module_patch: patch,
             },
             state: state.cast(),
-            vtable: (&raw const (*state).table).cast(),
+            vtable: vtable.cast(),
             last_error: Some(last_error::<F>),
             destroy: Some(destroy::<F>),
         };
@@ -176,12 +186,13 @@ const fn table<F: ContractFactory + 'static>() -> ContractVtable {
     }
 }
 
-/// What a caller sent as text, or `None` when it is not UTF-8.
+/// What a caller sent as text, or `None` when it is not UTF-8, borrowed for
+/// as long as the `Str` that carried it lends it, which is the call.
 ///
 /// # Safety
 /// `text` must describe `len` readable bytes, as the header guarantees for the
 /// call.
-unsafe fn text_of<'a>(text: Str) -> Option<&'a str> {
+unsafe fn text_of(text: Str<'_>) -> Option<&str> {
     if text.len == 0 {
         return Some("");
     }
@@ -192,14 +203,7 @@ unsafe fn text_of<'a>(text: Str) -> Option<&'a str> {
     std::str::from_utf8(unsafe { core::slice::from_raw_parts(text.ptr, text.len) }).ok()
 }
 
-fn str_of(text: &str) -> Str {
-    Str {
-        ptr: text.as_ptr(),
-        len: text.len(),
-    }
-}
-
-unsafe extern "C" fn configure(_state: *mut c_void, _toml: Str) -> i32 {
+unsafe extern "C" fn configure(_state: *mut c_void, _toml: Str<'_>) -> i32 {
     status::OK
 }
 
@@ -209,7 +213,7 @@ unsafe extern "C" fn lifecycle(_state: *mut c_void) -> i32 {
 
 unsafe extern "C" fn load<F: ContractFactory + 'static>(
     state: *mut c_void,
-    descriptor: Str,
+    descriptor: Str<'_>,
     out: *mut *mut c_void,
 ) -> i32 {
     if state.is_null() || out.is_null() {
@@ -220,7 +224,7 @@ unsafe extern "C" fn load<F: ContractFactory + 'static>(
     let state = unsafe { &mut *state.cast::<State<F>>() };
     // SAFETY: the header guarantees the descriptor's bytes for the call.
     let Some(reference) = (unsafe { text_of(descriptor) }) else {
-        state.error = "the descriptor is not UTF-8".to_string();
+        state.error = Cow::Borrowed("the descriptor is not UTF-8");
         return status::INVALID;
     };
     guarded(status::PANIC, || match state.factory.load(reference) {
@@ -235,7 +239,7 @@ unsafe extern "C" fn load<F: ContractFactory + 'static>(
             status::OK
         }
         Err(error) => {
-            state.error = error.message;
+            state.error = Cow::Owned(error.message);
             status::MALFORMED
         }
     })
@@ -254,7 +258,7 @@ unsafe extern "C" fn validate<F: ContractFactory + 'static>(
     state: *mut c_void,
     contract: *mut c_void,
     input: *const Reader,
-    out: *mut *const Diagnostic,
+    out: *mut *const Diagnostic<'_>,
     out_len: *mut usize,
 ) -> i32 {
     if state.is_null() || contract.is_null() || input.is_null() || out.is_null() {
@@ -263,21 +267,19 @@ unsafe extern "C" fn validate<F: ContractFactory + 'static>(
     if out_len.is_null() {
         return status::INVALID;
     }
-    // SAFETY: every pointer was checked non-null; state and contract are
-    // ours, and the host vouches for the reader for the call.
-    let (state, loaded, reader) = unsafe {
-        (
-            &mut *state.cast::<State<F>>(),
-            &*contract.cast::<Loaded>(),
-            &*input,
-        )
-    };
-    // SAFETY: out and out_len are non-null; nothing is borrowed until the
-    // judgment below says so.
-    unsafe {
-        *out = core::ptr::null();
-        *out_len = 0;
-    }
+    // SAFETY: state is non-null and ours, made by `create`; the host
+    // serializes calls on one instance.
+    let state = unsafe { &mut *state.cast::<State<F>>() };
+    // SAFETY: contract is non-null and ours, made by `load`.
+    let loaded = unsafe { &*contract.cast::<Loaded>() };
+    // SAFETY: input is non-null, and the host vouches for the reader for the
+    // call.
+    let reader = unsafe { &*input };
+    // SAFETY: out is non-null; nothing is borrowed until the judgment below
+    // says so.
+    unsafe { *out = core::ptr::null() };
+    // SAFETY: out_len is non-null, checked above.
+    unsafe { *out_len = 0 };
     let bytes = match read_all(reader) {
         Ok(bytes) => bytes,
         Err(code) => return code,
@@ -286,40 +288,45 @@ unsafe extern "C" fn validate<F: ContractFactory + 'static>(
     guarded(status::PANIC, || match loaded.contract.validate(&stream) {
         Ok(result) if result.valid => status::OK,
         Ok(result) => {
-            state.texts = result
-                .issues
-                .into_iter()
-                .map(|issue| {
-                    let message = format!("{}: {}", issue.code, issue.message);
-                    (message, issue.path.unwrap_or_default())
-                })
-                .collect();
-            state.diagnostics = state
-                .texts
-                .iter()
-                .map(|(message, location)| Diagnostic {
+            // The last call's diagnostics view its texts: both go together,
+            // the views first.
+            state.diagnostics.clear();
+            state.texts.clear();
+            state.texts.extend(result.issues.into_iter().map(|issue| {
+                let message = format!("{}: {}", issue.code, issue.message);
+                (message, issue.path.unwrap_or_default())
+            }));
+            let texts = core::ptr::from_ref(state.texts.as_slice());
+            // SAFETY: the texts stay in the state, their bytes unmoved and
+            // unchanged, until the next call on this instance clears the
+            // diagnostics first and the texts after: no view outlives them.
+            let texts: &'static [(String, String)] = unsafe { &*texts };
+            state
+                .diagnostics
+                .extend(texts.iter().map(|(message, location)| Diagnostic {
                     code: status::CONTRACT,
-                    message: str_of(message),
-                    location: str_of(location),
+                    message: Str::new(message),
+                    location: Str::new(location),
                     offset: u64::MAX,
-                })
-                .collect();
-            // SAFETY: as above; the diagnostics live in state until the next
-            // call on this instance, as the header says they are borrowed.
-            unsafe {
-                *out = state.diagnostics.as_ptr();
-                *out_len = state.diagnostics.len();
-            }
+                }));
+            // SAFETY: out is non-null; the diagnostics live in state until
+            // the next call on this instance, as the header says they are
+            // borrowed.
+            unsafe { *out = state.diagnostics.as_ptr() };
+            // SAFETY: out_len is non-null, checked above.
+            unsafe { *out_len = state.diagnostics.len() };
             status::CONTRACT
         }
         Err(error) => {
-            state.error = error.message;
+            state.error = Cow::Owned(error.message);
             status::MALFORMED
         }
     })
 }
 
-/// The whole Stream, read through the host's reader to its end.
+/// The whole Stream, read through the host's reader to its end. A reader
+/// that says it wrote more than the chunk holds broke its word, and the
+/// call is refused rather than read past the chunk.
 fn read_all(reader: &Reader) -> Result<Vec<u8>, i32> {
     let Some(read) = reader.read else {
         return Err(status::INVALID);
@@ -332,24 +339,30 @@ fn read_all(reader: &Reader) -> Result<Vec<u8>, i32> {
         if got < 0 {
             return Err(i32::try_from(got).unwrap_or(status::IO));
         }
-        if got == 0 {
+        let written = usize::try_from(got)
+            .ok()
+            .and_then(|got| chunk.get(..got))
+            .ok_or(status::INVALID)?;
+        if written.is_empty() {
             return Ok(bytes);
         }
-        bytes.extend_from_slice(&chunk[..usize::try_from(got).unwrap_or(0)]);
+        bytes.extend_from_slice(written);
     }
 }
 
 unsafe extern "C" fn implies(
     _state: *mut c_void,
     contract: *mut c_void,
-    key: Str,
-    out: *mut Str,
+    key: Str<'_>,
+    out: *mut Str<'_>,
 ) -> i32 {
     if contract.is_null() || out.is_null() {
         return status::INVALID;
     }
-    // SAFETY: contract is ours; the header guarantees the key for the call.
-    let (loaded, key) = unsafe { (&*contract.cast::<Loaded>(), text_of(key)) };
+    // SAFETY: contract is non-null and ours, made by `load`.
+    let loaded = unsafe { &*contract.cast::<Loaded>() };
+    // SAFETY: the header guarantees the key's bytes for the call.
+    let key = unsafe { text_of(key) };
     let Some(descriptor) = guarded(None, || Some(loaded.contract.descriptor())) else {
         return status::PANIC;
     };
@@ -362,16 +375,17 @@ unsafe extern "C" fn implies(
         None => return status::INVALID,
     };
     // SAFETY: out is non-null; the answer lives as long as the contract.
-    unsafe { *out = str_of(answer) };
+    unsafe { *out = Str::new(answer) };
     status::OK
 }
 
-unsafe extern "C" fn last_error<F: ContractFactory + 'static>(state: *mut c_void) -> Str {
+unsafe extern "C" fn last_error<F: ContractFactory + 'static>(state: *mut c_void) -> Str<'static> {
     if state.is_null() {
         return Str::empty();
     }
-    // SAFETY: state is ours.
-    str_of(&unsafe { &*state.cast::<State<F>>() }.error)
+    // SAFETY: state is ours, made by `create`; the reason stays in it until
+    // the next call on this instance, as long as the header lends it.
+    Str::new(&unsafe { &*state.cast::<State<F>>() }.error)
 }
 
 unsafe extern "C" fn destroy<F: ContractFactory + 'static>(state: *mut c_void) {
@@ -440,22 +454,34 @@ mod tests {
         }
     }
 
-    crate::export_contract!(
-        Factory,
-        provider = "example",
-        standard = "text",
-        version = (0, 1, 0)
-    );
+    /// The entry point as a provider's crate writes it, at its root, where
+    /// its `pub` is reachable; this test module is private.
+    #[expect(
+        unreachable_pub,
+        reason = "the entry point is pub as a provider's crate root holds it"
+    )]
+    mod entry {
+        use super::Factory;
 
-    struct Source {
-        bytes: Vec<u8>,
+        crate::export_contract!(
+            Factory,
+            provider = "example",
+            standard = "text",
+            version = (0, 1, 0)
+        );
+    }
+
+    use entry::xmip_create_module_v1;
+
+    struct Source<'a> {
+        bytes: &'a [u8],
         at: usize,
     }
 
     /// Hands the bytes back three at a time, so the export must read to the end.
     unsafe extern "C" fn read_source(ctx: *mut c_void, buf: *mut u8, len: usize) -> i64 {
         // SAFETY: the test owns ctx and the export owns buf for the call.
-        let source = unsafe { &mut *ctx.cast::<Source>() };
+        let source = unsafe { &mut *ctx.cast::<Source<'_>>() };
         let n = (source.bytes.len() - source.at).min(len).min(3);
         // SAFETY: n bytes are readable from the source and writable to buf.
         unsafe { core::ptr::copy_nonoverlapping(source.bytes[source.at..].as_ptr(), buf, n) };
@@ -463,7 +489,12 @@ mod tests {
         i64::try_from(n).unwrap_or(0)
     }
 
-    fn host(version: u32) -> Host {
+    /// Says it wrote one byte more than it was given room for.
+    unsafe extern "C" fn read_past(_ctx: *mut c_void, _buf: *mut u8, len: usize) -> i64 {
+        i64::try_from(len).map_or(i64::MAX, |len| len + 1)
+    }
+
+    fn host(version: u32) -> Host<'static> {
         Host {
             abi_version: version,
             ctx: core::ptr::null_mut(),
@@ -473,7 +504,7 @@ mod tests {
         }
     }
 
-    fn blank() -> Module {
+    fn blank() -> Module<'static> {
         Module {
             descriptor: WireDescriptor {
                 abi_version: 0,
@@ -493,7 +524,7 @@ mod tests {
         }
     }
 
-    fn bytes(text: Str) -> Vec<u8> {
+    fn bytes(text: Str<'_>) -> Vec<u8> {
         if text.len == 0 {
             return Vec::new();
         }
@@ -505,22 +536,22 @@ mod tests {
 
     /// Validate `input` through the table: the status, and each diagnostic
     /// as its message and location.
-    fn judged(module: &Module, contract: *mut c_void, input: &[u8]) -> Judged {
+    fn judged(module: &Module<'_>, contract: *mut c_void, input: &[u8]) -> Judged {
         // SAFETY: the vtable is the export's contract table.
         let table = unsafe { &*module.vtable.cast::<ContractVtable>() };
         let mut source = Source {
-            bytes: input.to_vec(),
+            bytes: input,
             at: 0,
         };
         let reader = Reader {
             ctx: (&raw mut source).cast(),
             read: Some(read_source),
         };
-        let mut out: *const Diagnostic = core::ptr::null();
+        let mut out: *const Diagnostic<'_> = core::ptr::null();
         let mut out_len = 7usize;
         // SAFETY: every pointer is live for the call.
         let verdict = unsafe {
-            table.validate.expect("validate")(
+            table.validate.expect("the table should hold validate")(
                 module.state,
                 contract,
                 &raw const reader,
@@ -533,13 +564,13 @@ mod tests {
             source.bytes.len(),
             "read to the end in short reads"
         );
-        let diagnostics = (0..out_len)
-            .map(|index| {
-                // SAFETY: out holds out_len diagnostics until the next call.
-                let diagnostic = unsafe { &*out.add(index) };
-                (bytes(diagnostic.message), bytes(diagnostic.location))
-            })
-            .collect();
+        let diagnostics = Vec::from_fn(out_len, |index| {
+            // SAFETY: out holds out_len diagnostics until the next call.
+            let at = unsafe { out.add(index) };
+            // SAFETY: as above: index is below out_len.
+            let diagnostic = unsafe { &*at };
+            (bytes(diagnostic.message), bytes(diagnostic.location))
+        });
         (verdict, diagnostics)
     }
 
@@ -572,13 +603,16 @@ mod tests {
 
         // SAFETY: the vtable is the export's contract table.
         let table = unsafe { &*module.vtable.cast::<ContractVtable>() };
-        let load = table.load.expect("load");
+        let load = table.load.expect("the table should hold load");
         let mut contract: *mut c_void = core::ptr::null_mut();
         // SAFETY: every pointer is live for the call.
-        let refused = unsafe { load(module.state, Str::from_static("x.xsd"), &raw mut contract) };
+        let refused = unsafe { load(module.state, Str::new("x.xsd"), &raw mut contract) };
         assert_eq!(refused, status::MALFORMED);
+        let last_error = module
+            .last_error
+            .expect("the module should give its last error");
         // SAFETY: last_error borrows from the state until the next call.
-        let why = bytes(unsafe { module.last_error.expect("last_error")(module.state) });
+        let why = bytes(unsafe { last_error(module.state) });
         assert_eq!(why, b"text takes no x.xsd");
         // SAFETY: as above.
         let loaded = unsafe { load(module.state, Str::empty(), &raw mut contract) };
@@ -595,23 +629,41 @@ mod tests {
             vec![(b"not-text: not UTF-8".to_vec(), b"byte 2".to_vec())]
         );
         assert_eq!(judged(&module, contract, &[0, 1]).0, status::MALFORMED);
+        let lying = Reader {
+            ctx: core::ptr::null_mut(),
+            read: Some(read_past),
+        };
+        let (mut out, mut out_len) = (core::ptr::null(), 0_usize);
+        let validate = table.validate.expect("the table should hold validate");
+        // SAFETY: every pointer is live for the call; the reader writes nothing.
+        let refused = unsafe {
+            validate(
+                module.state,
+                contract,
+                &raw const lying,
+                &raw mut out,
+                &raw mut out_len,
+            )
+        };
+        assert_eq!(refused, status::INVALID, "read past the chunk");
 
-        let ask = table.implies.expect("implies");
+        let ask = table.implies.expect("the table should hold implies");
         let mut implied = Str::empty();
-        let key = Str::from_static("representation");
+        let key = Str::new("representation");
         // SAFETY: every pointer is live for the call.
         let answered = unsafe { ask(module.state, contract, key, &raw mut implied) };
         assert_eq!(answered, status::OK);
         assert_eq!(bytes(implied), b"text/plain");
-        let key = Str::from_static("delimiters");
+        let key = Str::new("delimiters");
         // SAFETY: as above.
         let unknown = unsafe { ask(module.state, contract, key, &raw mut implied) };
         assert_eq!(unknown, status::NOT_FOUND);
 
-        // SAFETY: the contract and the state are the export's, released once.
-        unsafe {
-            table.release.expect("release")(module.state, contract);
-            module.destroy.expect("destroy")(module.state);
-        }
+        let release = table.release.expect("the table should hold release");
+        let destroy = module.destroy.expect("the module should give destroy");
+        // SAFETY: the contract is the export's, released once.
+        unsafe { release(module.state, contract) };
+        // SAFETY: the state is the export's, destroyed once, after its contract.
+        unsafe { destroy(module.state) };
     }
 }

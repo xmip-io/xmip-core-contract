@@ -77,7 +77,7 @@ impl Required {
             self.path, self.kind
         )
         .to_lowercase();
-        ValidationIssue::at("type", &message, &self.path)
+        ValidationIssue::at("type", message, &self.path)
     }
 }
 

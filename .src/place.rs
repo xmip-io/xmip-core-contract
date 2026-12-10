@@ -10,7 +10,7 @@
 //! Pointer token needs is [`escape`], for a caller that writes one itself.
 
 use std::borrow::Cow;
-use std::fmt::Write;
+use std::fmt::{NumBuffer, Write};
 
 /// One place in content: the root, or one step below another place.
 #[derive(Clone, Copy, Debug)]
@@ -83,9 +83,7 @@ impl<'a> Place<'a> {
                 Self::Field(_, name) | Self::Entry(_, name) | Self::Attribute(_, name) => {
                     out.push_str(&escape(name));
                 }
-                Self::Index(_, index) => {
-                    let _ = write!(out, "{index}");
-                }
+                Self::Index(_, index) => out.push_str(index.format_into(&mut NumBuffer::new())),
             }
         }
         out
@@ -104,10 +102,12 @@ impl<'a> Place<'a> {
                     }
                     out.push_str(name);
                 }
-                Self::Index(_, index) => {
-                    let _ = write!(out, "[{index}]");
-                }
+                Self::Index(_, index) => indexed(&mut out, index),
                 Self::Entry(_, key) => {
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "a String takes every write"
+                    )]
                     let _ = write!(out, "[{key:?}]");
                 }
             }
@@ -126,9 +126,7 @@ impl<'a> Place<'a> {
                     out.push('/');
                     out.push_str(name);
                 }
-                Self::Index(_, index) => {
-                    let _ = write!(out, "[{index}]");
-                }
+                Self::Index(_, index) => indexed(&mut out, index),
                 Self::Attribute(_, name) => {
                     out.push_str("/@");
                     out.push_str(name);
@@ -140,6 +138,13 @@ impl<'a> Place<'a> {
         }
         out
     }
+}
+
+/// `index` written after `out` as a position, `[2]`, without allocating.
+fn indexed(out: &mut String, index: usize) {
+    out.push('[');
+    out.push_str(index.format_into(&mut NumBuffer::new()));
+    out.push(']');
 }
 
 /// One JSON Pointer reference token as RFC 6901 writes it: `~` as `~0`, `/`

@@ -4,7 +4,7 @@
 
 // What every technology of this capability shares, held here rather than
 // copied into each (ADR-0044): the `$ref` reading, the place an issue names
-// (JSON Pointer, dotted, XPath), the layout types, the EDI
+// (JSON Pointer, dotted, XPath), the media type's reading, the layout types, the EDI
 // segment and the test fixture that builds a Stream. The byte cursor and the
 // varint are codec's (xmip-core-library-codec) since 2026-09-24. The trait
 // a contract implements, and the export that makes a Rust contract a module a
@@ -14,6 +14,7 @@ pub mod export;
 #[cfg(feature = "test-support")]
 pub mod fixture;
 pub mod layout;
+pub mod media;
 pub mod place;
 pub mod reference;
 pub mod segment;
@@ -116,6 +117,10 @@ impl From<stream::Unread> for ContractError {
 /// technology reading one says, in one sentence (`csv`, `json-schema` and
 /// `xml-schema`, each until 2026-12-03 saying it on its own).
 #[must_use]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a map_err adapter: the error is handed over by value"
+)]
 pub fn unread(failed: std::io::Error) -> ContractError {
     ContractError::new(format!("the Stream cannot be read: {failed}"))
 }
@@ -278,27 +283,27 @@ mod tests {
 
     #[test]
     fn a_contract_identifies_by_representation_and_validates_the_bytes() {
-        let contract = Factory.load("").expect("loaded");
+        let contract = Factory.load("").expect("an empty reference should load");
         assert_eq!(contract.descriptor(), &descriptor());
         assert!(
             contract
                 .identify(&stream(b"x", Some("text/plain")))
-                .expect("identified")
+                .expect("bytes in memory should be looked at")
         );
         assert!(
             !contract
                 .identify(&stream(b"x", Some("application/json")))
-                .expect("identified")
+                .expect("bytes in memory should be looked at")
         );
         assert!(
             contract
                 .validate(&stream(b"plain", None))
-                .expect("validated")
+                .expect("bytes in memory should be judged")
                 .valid
         );
         let held = contract
             .validate(&stream(&[0xff, 0xfe], None))
-            .expect("validated");
+            .expect("bytes in memory should be judged");
         assert!(!held.valid);
         assert_eq!(held.issues[0].code, "not-text");
         assert_eq!(held.issues[0].path.as_deref(), Some("byte 0"));
@@ -316,11 +321,15 @@ mod tests {
     #[test]
     fn content_that_cannot_be_read_is_an_error_never_an_issue() {
         let gone = Stream::kept(StreamId::new(2), 5, None, std::sync::Arc::new(Gone));
-        let contract = Factory.load("").expect("loaded");
-        let failed = contract.validate(&gone).expect_err("could not judge");
+        let contract = Factory.load("").expect("an empty reference should load");
+        let failed = contract
+            .validate(&gone)
+            .expect_err("content that cannot be read should not be judged");
         assert!(failed.message.contains("no chunk"), "{failed}");
         assert!(
-            text(&stream(&[0xff], None)).expect("read").is_err(),
+            text(&stream(&[0xff], None))
+                .expect("bytes in memory should be read")
+                .is_err(),
             "not UTF-8"
         );
     }
@@ -328,7 +337,10 @@ mod tests {
     #[test]
     fn a_factory_names_its_technology_and_refuses_what_it_cannot_load() {
         assert_eq!(Factory.technology(), "text");
-        let refused = Factory.load("schema.xsd").err().expect("refused");
+        let refused = Factory
+            .load("schema.xsd")
+            .err()
+            .expect("a reference text cannot read should be refused");
         assert!(refused.to_string().contains("schema.xsd"));
         assert_eq!(ContractError::new("why").to_string(), "why");
     }

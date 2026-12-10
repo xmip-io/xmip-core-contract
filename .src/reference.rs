@@ -67,7 +67,7 @@ mod tests {
             r##"{"a": {"$ref": "#/b/0"}, "b": [{"$ref": "#/nowhere"}],
                  "c": {"$ref": "https://example.test/other#/x"}}"##,
         )
-        .expect("json");
+        .expect("the document should be JSON");
         let issues = dangling(&document);
         assert_eq!(issues.len(), 1, "{issues:?}");
         assert_eq!(issues[0].code, "reference");
@@ -80,7 +80,7 @@ mod tests {
     fn a_fragment_is_percent_decoded_before_it_is_a_pointer() {
         let document: Value =
             serde_json::from_str(r#"{"paths": {"/orders/{id}": {"x": 1}}, "a b": 2, "%": 3}"#)
-                .expect("json");
+                .expect("the document should be JSON");
         assert_eq!(
             resolve(&document, "#/paths/~1orders~1%7Bid%7D/x"),
             Some(&Value::from(1))
