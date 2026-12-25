@@ -10,6 +10,7 @@
 // a contract implements, and the export that makes a Rust contract a module a
 // node loads through the C ABI, are this capability's own: a provider's
 // contract implements the same trait core's do.
+pub mod document;
 pub mod export;
 #[cfg(feature = "test-support")]
 pub mod fixture;

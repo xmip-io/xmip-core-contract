@@ -81,6 +81,43 @@ struct Loaded {
     descriptor: String,
 }
 
+/// Exercise the module query with a real factory in a host's tests.
+///
+/// # Panics
+/// The loaded Contract reports inconsistent facts.
+#[cfg(feature = "test-support")]
+pub fn check_implications(contract: Box<dyn Contract>, name: &str, media: &str) {
+    let mut loaded = Loaded {
+        contract,
+        descriptor: String::new(),
+    };
+    for (key, expected) in [
+        ("contract", Some(name)),
+        ("representation", Some(media)),
+        ("version", Some("1")),
+        ("descriptor", None),
+        ("customer.exists", None),
+    ] {
+        let mut answer = Str::empty();
+        // SAFETY: the loaded Contract, key and output all live through the call.
+        let result = unsafe {
+            implies(
+                core::ptr::null_mut(),
+                (&raw mut loaded).cast(),
+                Str::new(key),
+                &raw mut answer,
+            )
+        };
+        if let Some(value) = expected {
+            assert_eq!(result, status::OK, "{key}");
+            // SAFETY: the returned view borrows the live Contract.
+            assert_eq!(unsafe { text_of(answer) }, Some(value), "{key}");
+        } else {
+            assert_eq!(result, status::NOT_FOUND, "{key}");
+        }
+    }
+}
+
 /// The entry point's body. [`export_contract!`](crate::export_contract) calls
 /// it from the one exported symbol.
 ///
