@@ -45,11 +45,12 @@ What a Location gives a contract is declared by the contract itself:
 The System Tests hold their generated content to the contract technologies
 they link, and the runtime's Module loader opens a library's contract table
 and configures, starts and stops it
-([built, in the assembled service](../../../../doc/architecture/estate-map.md#module-loading));
-no Location calls a contract. A node holding a Location's Streams to a
-contract is
-[decided, not built](../../../../doc/architecture/estate-map.md#arrival-validation):
-a node refuses to start a Receive or Send Location that names one.
+([built, in the assembled service](../../../../doc/architecture/estate-map.md#module-loading)).
+A node built with `receive-contracts` validates bounded Messages at a Receive
+Location and its Port
+([built, in the assembled service](../../../../doc/architecture/estate-map.md#arrival-validation)).
+A node still refuses to start where a Contract would decode without
+validating, on a Location that takes large Messages, and on a Send Location.
 
 ## The technologies
 
