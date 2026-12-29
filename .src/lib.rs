@@ -229,7 +229,7 @@ mod tests {
         }
 
         fn identify(&self, stream: &Stream) -> Result<bool, ContractError> {
-            Ok(stream.media_type() == Some("text/plain"))
+            Ok(stream.media_type() == Some(codec::mime::PLAIN_TEXT))
         }
 
         fn validate(&self, stream: &Stream) -> Result<ValidationResult, ContractError> {
@@ -275,12 +275,16 @@ mod tests {
         ContractDescriptor {
             id: ContractId("text".to_string()),
             version: "1".to_string(),
-            representation: "text/plain".to_string(),
+            representation: codec::mime::PLAIN_TEXT.to_string(),
         }
     }
 
     fn stream(bytes: &[u8], media: Option<&str>) -> Stream {
-        Stream::new(StreamId::new(1), bytes.to_vec(), media.map(str::to_string))
+        Stream::new(
+            StreamId::new(1),
+            bytes.to_vec(),
+            media.map(xcore::Word::given),
+        )
     }
 
     #[test]
@@ -289,12 +293,12 @@ mod tests {
         assert_eq!(contract.descriptor(), &descriptor());
         assert!(
             contract
-                .identify(&stream(b"x", Some("text/plain")))
+                .identify(&stream(b"x", Some(codec::mime::PLAIN_TEXT)))
                 .expect("bytes in memory should be looked at")
         );
         assert!(
             !contract
-                .identify(&stream(b"x", Some("application/json")))
+                .identify(&stream(b"x", Some(codec::mime::JSON)))
                 .expect("bytes in memory should be looked at")
         );
         assert!(

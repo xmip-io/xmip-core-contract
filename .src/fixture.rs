@@ -19,7 +19,7 @@ pub fn stream_as(text: &str, media_type: Option<&str>) -> Stream {
     Stream::new(
         StreamId::new(1),
         text.as_bytes().to_vec(),
-        media_type.map(str::to_string),
+        media_type.map(xcore::Word::given),
     )
 }
 
@@ -32,8 +32,8 @@ mod tests {
         let bare = stream("x");
         assert_eq!(bare.load(), Ok(&b"x"[..]));
         assert_eq!(bare.media_type(), None);
-        let typed = stream_as("{}", Some("application/json"));
+        let typed = stream_as("{}", Some(codec::mime::JSON));
         assert_eq!(typed.load(), Ok(&b"{}"[..]));
-        assert_eq!(typed.media_type(), Some("application/json"));
+        assert_eq!(typed.media_type(), Some(codec::mime::JSON));
     }
 }

@@ -21,7 +21,7 @@ pub use codec::mime::is_xml;
 #[must_use]
 pub fn is_json(media_type: &str) -> bool {
     let essence = essence(media_type);
-    essence.eq_ignore_ascii_case("application/json") || essence.ends_with("+json")
+    essence.eq_ignore_ascii_case(codec::mime::JSON) || essence.ends_with("+json")
 }
 
 #[cfg(test)]
@@ -30,8 +30,8 @@ mod tests {
 
     #[test]
     fn the_essence_is_read_before_any_parameter() {
-        assert_eq!(essence(" text/xml ; charset=utf-8"), "text/xml");
-        assert_eq!(essence("application/json"), "application/json");
+        assert_eq!(essence(" text/xml ; charset=utf-8"), codec::mime::TEXT_XML);
+        assert_eq!(essence(codec::mime::JSON), codec::mime::JSON);
         assert_eq!(essence(""), "");
     }
 
@@ -39,9 +39,9 @@ mod tests {
     fn xml_and_json_are_named_by_their_types_and_suffixes() {
         assert!(is_xml("TEXT/XML"));
         assert!(is_xml("application/soap+xml; charset=utf-8"));
-        assert!(!is_xml("text/csv"));
+        assert!(!is_xml(codec::mime::CSV));
         assert!(is_json("application/ld+json; charset=utf-8"));
         assert!(is_json("Application/JSON"));
-        assert!(!is_json("application/xml"));
+        assert!(!is_json(codec::mime::XML));
     }
 }
