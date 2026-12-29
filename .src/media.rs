@@ -14,15 +14,7 @@ pub fn essence(media_type: &str) -> &str {
         .trim()
 }
 
-/// Whether `media_type` names XML: `application/xml`, `text/xml`, or a type
-/// with the `+xml` suffix.
-#[must_use]
-pub fn is_xml(media_type: &str) -> bool {
-    let essence = essence(media_type);
-    essence.eq_ignore_ascii_case("application/xml")
-        || essence.eq_ignore_ascii_case("text/xml")
-        || essence.ends_with("+xml")
-}
+pub use codec::mime::is_xml;
 
 /// Whether `media_type` names JSON: `application/json`, or a type with the
 /// `+json` suffix.

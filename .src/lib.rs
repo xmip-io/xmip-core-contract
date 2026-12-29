@@ -132,11 +132,12 @@ pub fn unread(failed: std::io::Error) -> ContractError {
 /// The one place a contract tells the two apart (ADR-0044).
 ///
 /// # Errors
-/// The content could not be read.
+/// The content could not be read, or is not the encoding its Stream says.
 pub fn text(stream: &Stream) -> Result<Result<&str, std::str::Utf8Error>, ContractError> {
     match stream.text() {
         Ok(text) => Ok(Ok(text)),
         Err(stream::TextError::NotUtf8(refused)) => Ok(Err(refused)),
+        Err(stream::TextError::NotEncoded(refused)) => Err(ContractError::new(refused.to_string())),
         Err(stream::TextError::Unread(unread)) => Err(unread.into()),
     }
 }
