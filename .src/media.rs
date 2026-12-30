@@ -2,26 +2,23 @@
 //! every technology that asks (ADR-0044): the essence before any parameter,
 //! and whether it names XML or JSON, a structured suffix (`+xml`, `+json`)
 //! included. The XML Schema, Schematron and JSON Schema technologies each
-//! read it on their own until 2026-12-09.
+//! read it on their own until 2026-12-09. The reading itself is `codec::mime`'s.
 
-/// The media type's essence, `type/subtype`: what comes before its first
-/// parameter, without the space around it.
-#[must_use]
-pub fn essence(media_type: &str) -> &str {
-    media_type
-        .split_once(';')
-        .map_or(media_type, |(essence, _)| essence)
-        .trim()
-}
+use stream::Stream;
 
-pub use codec::mime::is_xml;
+use crate::ContractError;
 
-/// Whether `media_type` names JSON: `application/json`, or a type with the
-/// `+json` suffix.
-#[must_use]
-pub fn is_json(media_type: &str) -> bool {
-    let essence = essence(media_type);
-    essence.eq_ignore_ascii_case(codec::mime::JSON) || essence.ends_with("+json")
+pub use codec::mime::{essence, is_json, is_xml};
+
+/// Whether `stream` holds XML: by its media type, else by what it opens with.
+///
+/// # Errors
+/// Where the Stream cannot be read.
+pub fn holds_xml(stream: &Stream) -> Result<bool, ContractError> {
+    if stream.media_type().is_some_and(is_xml) {
+        return Ok(true);
+    }
+    Ok(stream.load()?.trim_ascii_start().starts_with(b"<"))
 }
 
 #[cfg(test)]
@@ -41,7 +38,7 @@ mod tests {
         assert!(is_xml("application/soap+xml; charset=utf-8"));
         assert!(!is_xml(codec::mime::CSV));
         assert!(is_json("application/ld+json; charset=utf-8"));
-        assert!(is_json("Application/JSON"));
+        assert!(is_json("Application/JSON") && is_json("application/LD+JSON"));
         assert!(!is_json(codec::mime::XML));
     }
 }

@@ -3,6 +3,8 @@
 //! that cut a segment out of an interchange, and what a tag may look like, are
 //! each syntax's own.
 
+use crate::ValidationIssue;
+
 /// One segment: a tag and its elements, each a list of components.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Segment {
@@ -25,6 +27,15 @@ impl Segment {
     pub fn simple(&self, index: usize) -> &str {
         self.element(index).first().map_or_default(String::as_str)
     }
+}
+
+/// A departure in an interchange's envelope, `message`, placed at segment
+/// `n` of its `segments`, counted from none.
+#[must_use]
+pub fn envelope(segments: &[Segment], n: usize, message: impl Into<String>) -> ValidationIssue {
+    let tag = segments.get(n).map_or("", |segment| segment.tag.as_str());
+    let at = format!("segment {} ({tag})", n.saturating_add(1));
+    ValidationIssue::at("envelope", message, at)
 }
 
 #[cfg(test)]
