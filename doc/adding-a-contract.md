@@ -19,7 +19,7 @@ pub trait Contract: Send + Sync {
 `identify` answers "does this Stream look like mine" (cheaply); `validate`
 answers "and is it well-formed", returning `ValidationIssue`s rather than a
 bare false so an operator sees *what* failed. Both read text through
-`contract::text`, over `Stream::text`, decoded once for the two of them, and
+`contract::text`, over `XmipStream::text`, decoded once for the two of them, and
 bytes through `stream.load()?`: content that could not be read is an `Err`,
 never empty content and never an issue, and only content read that is not
 UTF-8 is the technology's to report. An issue's code is a `&'static str`
@@ -69,7 +69,7 @@ As a transport
 
 - the repository `xmip-core-contract-<name>`, mounted at `<name>` directly
   inside the contract capability's repository;
-- `Cargo.toml` depends on `contract` and `stream` (for the `Stream` type)
+- `Cargo.toml` depends on `contract` and `stream` (for the `XmipStream` type)
   through the root's `[workspace.dependencies]`, each `optional = true` and
   enabled by the default feature beside `declaration`, and on `xcore`
   always, for the declaration;

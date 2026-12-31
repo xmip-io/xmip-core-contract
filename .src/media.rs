@@ -4,7 +4,7 @@
 //! included. The XML Schema, Schematron and JSON Schema technologies each
 //! read it on their own until 2026-12-09. The reading itself is `codec::mime`'s.
 
-use stream::Stream;
+use stream::XmipStream;
 
 use crate::ContractError;
 
@@ -14,7 +14,7 @@ pub use codec::mime::{essence, is_json, is_xml};
 ///
 /// # Errors
 /// Where the Stream cannot be read.
-pub fn holds_xml(stream: &Stream) -> Result<bool, ContractError> {
+pub fn holds_xml(stream: &XmipStream) -> Result<bool, ContractError> {
     if stream.media_type().is_some_and(is_xml) {
         return Ok(true);
     }

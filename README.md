@@ -16,7 +16,7 @@ What every format technology shares lives here rather than in each
 - the `Contract` and `ContractFactory` traits, and the issue and result
   constructors;
 - `contract::text`, the Stream as text, decoded once and shared by
-  `identify` and `validate`, and the whole bytes through `Stream::load`:
+  `identify` and `validate`, and the whole bytes through `XmipStream::load`:
   content that could not be read is the contract's error (`ContractError`
   converts from `stream::Unread`), never empty content and never an issue,
   and content read that is not UTF-8 is the contract's to judge;

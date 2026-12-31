@@ -36,8 +36,8 @@ pub use module::Identity;
 use crate::{Contract, ContractFactory};
 use core::ffi::c_void;
 use std::borrow::Cow;
-use stream::Stream;
-use xcore::StreamId;
+use stream::XmipStream;
+use xcore::XmipStreamId;
 use xmip_core_abi::XMIP_ABI_VERSION;
 use xmip_core_abi::ffi::{
     ContractVtable, Diagnostic, Host, Module, Reader, Str, VtableHeader, WireDescriptor,
@@ -279,7 +279,7 @@ unsafe extern "C" fn validate<F: ContractFactory + 'static>(
         Ok(bytes) => bytes,
         Err(code) => return code,
     };
-    let stream = Stream::new(StreamId::new(0), bytes, None);
+    let stream = XmipStream::new(XmipStreamId::new(0), bytes, None);
     guarded(status::PANIC, || match loaded.contract.validate(&stream) {
         Ok(result) if result.valid => status::OK,
         Ok(result) => {
@@ -405,11 +405,11 @@ mod tests {
             &self.0
         }
 
-        fn identify(&self, _stream: &Stream) -> Result<bool, ContractError> {
+        fn identify(&self, _stream: &XmipStream) -> Result<bool, ContractError> {
             Ok(true)
         }
 
-        fn validate(&self, stream: &Stream) -> Result<ValidationResult, ContractError> {
+        fn validate(&self, stream: &XmipStream) -> Result<ValidationResult, ContractError> {
             if stream.load()?.first() == Some(&0) {
                 return Err(ContractError::new("a NUL first is not text of any kind"));
             }
