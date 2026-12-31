@@ -396,6 +396,7 @@ unsafe extern "C" fn destroy<F: ContractFactory + 'static>(state: *mut c_void) {
 mod tests {
     use super::*;
     use crate::{ContractDescriptor, ContractError, ContractId, ValidationIssue, ValidationResult};
+    use stream::BaseStream;
 
     /// Text that must be UTF-8, loaded from an empty descriptor only.
     struct Text(ContractDescriptor);
@@ -405,11 +406,11 @@ mod tests {
             &self.0
         }
 
-        fn identify(&self, _stream: &XmipStream) -> Result<bool, ContractError> {
+        fn identify(&self, _stream: &BaseStream) -> Result<bool, ContractError> {
             Ok(true)
         }
 
-        fn validate(&self, stream: &XmipStream) -> Result<ValidationResult, ContractError> {
+        fn validate(&self, stream: &BaseStream) -> Result<ValidationResult, ContractError> {
             if stream.load()?.first() == Some(&0) {
                 return Err(ContractError::new("a NUL first is not text of any kind"));
             }

@@ -22,7 +22,7 @@ pub mod segment;
 pub mod validate;
 
 use std::borrow::Cow;
-use stream::XmipStream;
+use stream::BaseStream;
 use xcore::settings::{Applies, Given, Read, Settings};
 
 /// A contract's name, as a Location's configuration refers to it: `csv`,
@@ -133,7 +133,7 @@ pub fn unread(failed: std::io::Error) -> ContractError {
 ///
 /// # Errors
 /// The content could not be read, or is not the encoding its Stream says.
-pub fn text(stream: &XmipStream) -> Result<Result<&str, std::str::Utf8Error>, ContractError> {
+pub fn text(stream: &BaseStream) -> Result<Result<&str, std::str::Utf8Error>, ContractError> {
     match stream.text() {
         Ok(text) => Ok(Ok(text)),
         Err(stream::TextError::NotUtf8(refused)) => Ok(Err(refused)),
@@ -155,14 +155,14 @@ pub trait Contract: Send + Sync {
     ///
     /// # Errors
     /// The Stream cannot be looked at as this representation at all.
-    fn identify(&self, stream: &XmipStream) -> Result<bool, ContractError>;
+    fn identify(&self, stream: &BaseStream) -> Result<bool, ContractError>;
 
     /// Hold `stream` to the rules, and say every way it departs from them.
     ///
     /// # Errors
     /// The contract cannot judge the Stream at all; a departure it can
     /// describe is an issue in the result, not an error.
-    fn validate(&self, stream: &XmipStream) -> Result<ValidationResult, ContractError>;
+    fn validate(&self, stream: &BaseStream) -> Result<ValidationResult, ContractError>;
 }
 
 /// A technology that makes a contract from a reference — a schema file, a
@@ -218,6 +218,7 @@ pub trait ContractFactory: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stream::XmipStream;
     use xcore::XmipStreamId;
 
     /// The smallest contract there is: text, held when it is UTF-8.
@@ -228,11 +229,11 @@ mod tests {
             &self.0
         }
 
-        fn identify(&self, stream: &XmipStream) -> Result<bool, ContractError> {
+        fn identify(&self, stream: &BaseStream) -> Result<bool, ContractError> {
             Ok(stream.media_type() == Some(codec::mime::PLAIN_TEXT))
         }
 
-        fn validate(&self, stream: &XmipStream) -> Result<ValidationResult, ContractError> {
+        fn validate(&self, stream: &BaseStream) -> Result<ValidationResult, ContractError> {
             let issues = match text(stream)? {
                 Ok(_) => Vec::new(),
                 Err(error) => vec![ValidationIssue {
