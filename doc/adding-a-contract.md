@@ -84,5 +84,5 @@ A contract is proven in its own tests and in the System Tests, which pair
 each contract their `Contract` lists (`test/core/system-test/src/verdict.rs`,
 its content in `contracts.rs` beside it) with every transport in RoundTrip;
 add the new one there. The toml, toon and yaml contracts are not there yet
-(open problem 316). No node calls a contract at a Location yet: see
+(open problem 316). Where a node calls a contract: see
 [xmip-core-contract](../README.md#where-a-contract-is-called-today).
