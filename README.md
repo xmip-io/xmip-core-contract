@@ -46,10 +46,11 @@ The System Tests hold their generated content to the contract technologies
 they link, and the runtime's Module loader opens a library's contract table
 and configures, starts and stops it
 ([built, in the assembled service](../../../../doc/architecture/estate-map.md#module-loading)).
-A node built with `receive-contracts` validates bounded Messages at a Receive
-Location and its Port
+A node validates bounded Messages at a Receive Location and its Port, with the
+technologies its site names
 ([built, in the assembled service](../../../../doc/architecture/estate-map.md#arrival-validation)).
-A node still refuses to start where a Contract would decode without
+A node refuses to start where a Contract names a technology it was not built
+with, would decode without
 validating, on a Location that takes large Messages, and on a Send Location.
 
 ## The technologies
