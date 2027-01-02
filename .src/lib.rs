@@ -12,6 +12,7 @@
 // contract implements the same trait core's do.
 pub mod document;
 pub mod export;
+mod finding;
 #[cfg(feature = "test-support")]
 pub mod fixture;
 pub mod layout;
@@ -23,6 +24,7 @@ pub mod validate;
 
 use std::borrow::Cow;
 use stream::BaseStream;
+use xcore::Severity;
 use xcore::settings::{Applies, Given, Read, Settings};
 
 /// A contract's name, as a Location's configuration refers to it: `csv`,
@@ -43,8 +45,14 @@ pub struct ContractDescriptor {
 /// count by, a `message` a person reads, and where in the content, when the
 /// contract can say. A code is nearly always a word the technology names in
 /// its source, so it is borrowed, not allocated, per issue.
+///
+/// Its `severity` says whether it refuses: an error does, and what the
+/// contract's author marked as less is said and lets the Stream through. Every
+/// issue is an error unless the contract says otherwise
+/// ([`ValidationIssue::marked`]).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValidationIssue {
+    pub severity: Severity,
     pub code: Cow<'static, str>,
     pub message: String,
     pub path: Option<String>,
@@ -59,10 +67,24 @@ impl ValidationIssue {
         path: Option<String>,
     ) -> Self {
         Self {
+            severity: Severity::Error,
             code: code.into(),
             message: message.into(),
             path,
         }
+    }
+
+    /// The issue, as severe as its contract's author marked it.
+    #[must_use]
+    pub fn marked(mut self, severity: Severity) -> Self {
+        self.severity = severity;
+        self
+    }
+
+    /// Whether it refuses the Stream.
+    #[must_use]
+    pub fn refuses(&self) -> bool {
+        self.severity == Severity::Error
     }
 
     /// An issue at a place the technology can name.
@@ -83,7 +105,8 @@ impl ValidationIssue {
     }
 }
 
-/// What validating a Stream concluded: valid exactly when there is no issue.
+/// What validating a Stream concluded: valid exactly when no issue refuses
+/// it. One that is valid may still have issues, each less than an error.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValidationResult {
     pub valid: bool,
@@ -91,11 +114,11 @@ pub struct ValidationResult {
 }
 
 impl ValidationResult {
-    /// Valid exactly when there is no issue.
+    /// Valid exactly when no issue refuses.
     #[must_use]
     pub fn of(issues: Vec<ValidationIssue>) -> Self {
         Self {
-            valid: issues.is_empty(),
+            valid: !issues.iter().any(ValidationIssue::refuses),
             issues,
         }
     }
@@ -236,16 +259,13 @@ mod tests {
         fn validate(&self, stream: &BaseStream) -> Result<ValidationResult, ContractError> {
             let issues = match text(stream)? {
                 Ok(_) => Vec::new(),
-                Err(error) => vec![ValidationIssue {
-                    code: "not-text".into(),
-                    message: error.to_string(),
-                    path: Some(format!("byte {}", error.valid_up_to())),
-                }],
+                Err(error) => vec![ValidationIssue::at(
+                    "not-text",
+                    error.to_string(),
+                    format!("byte {}", error.valid_up_to()),
+                )],
             };
-            Ok(ValidationResult {
-                valid: issues.is_empty(),
-                issues,
-            })
+            Ok(ValidationResult::of(issues))
         }
     }
 
@@ -363,8 +383,14 @@ mod tests {
         assert_eq!(malformed.code, "malformed");
         assert_eq!(malformed.path, None);
         assert!(ValidationResult::of(Vec::new()).valid);
-        let held = ValidationResult::of(vec![malformed]);
+        let held = ValidationResult::of(vec![malformed.clone()]);
         assert!(!held.valid);
         assert_eq!(held.issues.len(), 1);
+
+        let warned = placed.marked(Severity::Warning);
+        let passed = ValidationResult::of(vec![warned.clone()]);
+        assert!(passed.valid, "a warning lets the Stream through");
+        assert_eq!(passed.issues, std::slice::from_ref(&warned), "and is said");
+        assert!(!ValidationResult::of(vec![warned, malformed]).valid);
     }
 }

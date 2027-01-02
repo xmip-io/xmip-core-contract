@@ -33,6 +33,7 @@ mod module;
 
 pub use module::Identity;
 
+use crate::finding::Finding;
 use crate::{Contract, ContractFactory};
 use core::ffi::c_void;
 use std::borrow::Cow;
@@ -60,7 +61,7 @@ struct State<F> {
     /// The last call's diagnostics, which view `texts`: both are cleared
     /// together, the views first.
     diagnostics: Vec<Diagnostic<'static>>,
-    texts: Vec<(String, String)>,
+    texts: Vec<Finding>,
     /// The last refusal's reason: a fixed word borrowed, a contract's own
     /// message kept.
     error: Cow<'static, str>,
@@ -281,36 +282,33 @@ unsafe extern "C" fn validate<F: ContractFactory + 'static>(
     };
     let stream = XmipStream::new(XmipStreamId::new(0), bytes, None);
     guarded(status::PANIC, || match loaded.contract.validate(&stream) {
-        Ok(result) if result.valid => status::OK,
+        Ok(result) if result.issues.is_empty() => status::OK,
         Ok(result) => {
+            let judged = if result.valid {
+                status::OK
+            } else {
+                status::CONTRACT
+            };
             // The last call's diagnostics view its texts: both go together,
             // the views first.
             state.diagnostics.clear();
             state.texts.clear();
-            state.texts.extend(result.issues.into_iter().map(|issue| {
-                let message = format!("{}: {}", issue.code, issue.message);
-                (message, issue.path.unwrap_or_default())
-            }));
+            let found = result.issues.into_iter().map(Finding::from);
+            state.texts.extend(found);
             let texts = core::ptr::from_ref(state.texts.as_slice());
             // SAFETY: the texts stay in the state, their bytes unmoved and
             // unchanged, until the next call on this instance clears the
             // diagnostics first and the texts after: no view outlives them.
-            let texts: &'static [(String, String)] = unsafe { &*texts };
-            state
-                .diagnostics
-                .extend(texts.iter().map(|(message, location)| Diagnostic {
-                    code: status::CONTRACT,
-                    message: Str::new(message),
-                    location: Str::new(location),
-                    offset: u64::MAX,
-                }));
+            let texts: &'static [Finding] = unsafe { &*texts };
+            let lent = texts.iter().map(Finding::diagnostic);
+            state.diagnostics.extend(lent);
             // SAFETY: out is non-null; the diagnostics live in state until
             // the next call on this instance, as the header says they are
             // borrowed.
             unsafe { *out = state.diagnostics.as_ptr() };
             // SAFETY: out_len is non-null, checked above.
             unsafe { *out_len = state.diagnostics.len() };
-            status::CONTRACT
+            judged
         }
         Err(error) => {
             state.error = Cow::Owned(error.message);
@@ -397,6 +395,8 @@ mod tests {
     use super::*;
     use crate::{ContractDescriptor, ContractError, ContractId, ValidationIssue, ValidationResult};
     use stream::BaseStream;
+    use xcore::Severity;
+    use xmip_core_abi::ffi::severity;
 
     /// Text that must be UTF-8, loaded from an empty descriptor only.
     struct Text(ContractDescriptor);
@@ -415,6 +415,10 @@ mod tests {
                 return Err(ContractError::new("a NUL first is not text of any kind"));
             }
             Ok(ValidationResult::of(match crate::text(stream)? {
+                Ok(text) if text.ends_with(' ') => vec![
+                    ValidationIssue::new("space", "ends in a space", None)
+                        .marked(Severity::Warning),
+                ],
                 Ok(_) => Vec::new(),
                 Err(error) => vec![ValidationIssue::at(
                     "not-text",
@@ -528,10 +532,10 @@ mod tests {
         unsafe { core::slice::from_raw_parts(text.ptr, text.len) }.to_vec()
     }
 
-    type Judged = (i32, Vec<(Vec<u8>, Vec<u8>)>);
+    type Judged = (i32, Vec<(Vec<u8>, Vec<u8>, i32)>);
 
     /// Validate `input` through the table: the status, and each diagnostic
-    /// as its message and location.
+    /// as its message, location and severity.
     fn judged(module: &Module<'_>, contract: *mut c_void, input: &[u8]) -> Judged {
         // SAFETY: the vtable is the export's contract table.
         let table = unsafe { &*module.vtable.cast::<ContractVtable>() };
@@ -565,7 +569,11 @@ mod tests {
             let at = unsafe { out.add(index) };
             // SAFETY: as above: index is below out_len.
             let diagnostic = unsafe { &*at };
-            (bytes(diagnostic.message), bytes(diagnostic.location))
+            (
+                bytes(diagnostic.message),
+                bytes(diagnostic.location),
+                diagnostic.severity,
+            )
         });
         (verdict, diagnostics)
     }
@@ -618,11 +626,27 @@ mod tests {
             judged(&module, contract, b"xmip round-trip"),
             (status::OK, Vec::new())
         );
+        assert_eq!(
+            judged(&module, contract, b"a warning "),
+            (
+                status::OK,
+                vec![(
+                    b"space: ends in a space".to_vec(),
+                    Vec::new(),
+                    severity::WARNING
+                )]
+            ),
+            "it holds, and what it is warned of crosses"
+        );
         let (verdict, diagnostics) = judged(&module, contract, &[b'o', b'k', 0xff]);
         assert_eq!(verdict, status::CONTRACT);
         assert_eq!(
             diagnostics,
-            vec![(b"not-text: not UTF-8".to_vec(), b"byte 2".to_vec())]
+            vec![(
+                b"not-text: not UTF-8".to_vec(),
+                b"byte 2".to_vec(),
+                severity::ERROR
+            )]
         );
         assert_eq!(judged(&module, contract, &[0, 1]).0, status::MALFORMED);
         let lying = Reader {

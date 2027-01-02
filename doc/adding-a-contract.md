@@ -18,7 +18,9 @@ pub trait Contract: Send + Sync {
 
 `identify` answers "does this Stream look like mine" (cheaply); `validate`
 answers "and is it well-formed", returning `ValidationIssue`s rather than a
-bare false so an operator sees *what* failed. Both read text through
+bare false so an operator sees *what* failed. An issue is an error, which
+refuses, unless the contract marks it as less (`ValidationIssue::marked`), as
+`schematron` does where a rule's author said so. Both read text through
 `contract::text`, over `XmipStream::text`, decoded once for the two of them, and
 bytes through `stream.load()?`: content that could not be read is an `Err`,
 never empty content and never an issue, and only content read that is not
